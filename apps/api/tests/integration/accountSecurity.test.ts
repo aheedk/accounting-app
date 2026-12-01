@@ -64,7 +64,8 @@ describe('accounts and signing in', () => {
     const reset = await as(admin).post(`/me/firm/users/${await userId('pat@x.com')}/reset-password`);
     expect(reset.status).toBe(200);
     const fresh = reset.body.plaintext_password as string;
-    expect(fresh.length).toBeGreaterThanOrEqual(12);
+    // Easy to read and type: four groups of four, no look-alike characters (12-01).
+    expect(fresh).toMatch(/^[A-HJ-NP-Za-km-np-z2-9]{4}(-[A-HJ-NP-Za-km-np-z2-9]{4}){3}$/);
     expect((await signIn('pat@x.com')).status).toBe(401);          // the old password is gone
     expect((await signIn('pat@x.com', fresh)).status).toBe(200);
   });

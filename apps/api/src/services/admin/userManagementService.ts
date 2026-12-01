@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import { AUDIT, ERR } from '@accounting/shared';
 import type { DB, UserRole } from '../../db/types.js';
@@ -106,9 +106,18 @@ export async function listUsers(db: Kysely<DB>, firm_id: string): Promise<Listed
   }));
 }
 
-function generateTempPassword(): string {
-  // 16-char base64url — ~96 bits of entropy.
-  return randomBytes(12).toString('base64url');
+// A temporary password is read off a screen and typed in, often on a phone, so it
+// leaves out look-alikes (0 O o, 1 l I) and the - and _ base64url had, and comes in
+// groups of four: "Kp7m-Xq4r-Hn9t-Wb3d". 16 of these 56 characters is ~93 bits.
+const TEMP_PASSWORD_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+export function generateTempPassword(): string {
+  const groups: string[] = [];
+  for (let g = 0; g < 4; g++) {
+    let group = '';
+    for (let i = 0; i < 4; i++) group += TEMP_PASSWORD_CHARS[randomInt(TEMP_PASSWORD_CHARS.length)];
+    groups.push(group);
+  }
+  return groups.join('-');
 }
 
 export async function createUser(

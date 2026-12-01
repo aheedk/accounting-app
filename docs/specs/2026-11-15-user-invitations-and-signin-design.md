@@ -96,9 +96,16 @@ at whoever hosts the domain) and `EMAIL_FROM` set to an address on it. The links
 `APP_PUBLIC_URL`, which in production must be the web app's address, not the default
 `http://localhost:5173`.
 
-**Reset password shows the new password in a dialog (12-01).** It was a card at the top of
-Setup → Users; a firm admin who chose Reset password from a row low on the page saw nothing
-happen. The row also flashes "New password made". No email is sent for this one.
+**Reset password is one dialog (12-01).** The new password was a card at the top of Setup →
+Users; a firm admin who chose Reset password from a row low on the page saw nothing happen.
+Now the row's Reset password opens a dialog over the page that asks first (in the app, not
+the browser's confirm box), then shows the password large with **Copy password**, the three
+steps for the person (the sign-in address, their email, choose their own), and **Copy
+message to send**, a ready-to-paste text with all of it. A click outside doesn't close it,
+since the password is shown only once; the row also flashes "New password made". No email
+is sent for this one. The password itself is easier to read and type: four groups of four
+with no look-alike characters ("Kp7m-Xq4r-Hn9t-Wb3d", about 93 bits), in place of 16
+base64url characters (`generateTempPassword`, also used for a new login's unused password).
 
 **Decision — a failed send is surfaced, not just logged (11-16 follow-up).** `sendEmail()`
 returns whether it actually went out. `createUser` and `resendInvitation` pass that back as

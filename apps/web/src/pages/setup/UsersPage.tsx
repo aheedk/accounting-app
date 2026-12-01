@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { FileDown, Printer, Search, ChevronDown } from 'lucide-react';
+import { FileDown, Printer, Search, ChevronDown, KeyRound, CheckCircle2, Check, Copy } from 'lucide-react';
 import { downloadAsExcel } from '@/lib/download';
 import { AppSelect } from '../../components/ui/select';
 import { printReport } from '@/lib/reportExport';
@@ -112,8 +112,9 @@ export default function UsersPage() {
   const [inviteErr, setInviteErr] = useState<string | null>(null);
   const [inviteBusy, setInviteBusy] = useState(false);
   const [createdUser, setCreatedUser] = useState<CreatedUser | null>(null);
-  // A new password made for an existing login, shown once.
-  const [resetResult, setResetResult] = useState<{ email: string; password: string } | null>(null);
+  // Reset password, as one dialog: asked first, then the new password, shown once.
+  const [reset, setReset] = useState<{ user: UserRow; step: 'confirm' | 'working' | 'done'; password?: string; error?: string } | null>(null);
+  const [copied, setCopied] = useState<'password' | 'message' | null>(null);
 
   // The "Edit user" dropdown item: renames a login in place. The email is not
   // editable here — see userManagementService.updateUserProfile.
@@ -192,10 +193,7 @@ export default function UsersPage() {
     setErr(null);
     setRowBusy({ id: u.id, action });
     try {
-      const r = await api.post<{ plaintext_password?: string; email_sent?: boolean }>(`/me/firm/users/${u.id}/${action}`);
-      if (action === 'reset-password' && r.data.plaintext_password) {
-        setResetResult({ email: u.email, password: r.data.plaintext_password });
-      }
+      const r = await api.post<{ email_sent?: boolean }>(`/me/firm/users/${u.id}/${action}`);
       if (action === 'resend-invitation' && r.data.email_sent === false) {
         flashRow(u.id, "Issued a fresh link, but the email couldn't be sent.", 'error');
       } else if (successText) {
@@ -206,6 +204,31 @@ export default function UsersPage() {
       flashRow(u.id, errorMessage(e), 'error');
     } finally {
       setRowBusy(null);
+    }
+  }
+
+  async function confirmReset() {
+    if (!reset) return;
+    const u = reset.user;
+    setReset({ user: u, step: 'working' });
+    try {
+      const r = await api.post<{ plaintext_password: string }>(`/me/firm/users/${u.id}/reset-password`);
+      setCopied(null);
+      setReset({ user: u, step: 'done', password: r.data.plaintext_password });
+      flashRow(u.id, 'New password made', 'success');
+      await reload();
+    } catch (e) {
+      setReset({ user: u, step: 'confirm', error: errorMessage(e) });
+    }
+  }
+
+  async function copyText(kind: 'password' | 'message', text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(kind);
+      setTimeout(() => setCopied(c => (c === kind ? null : c)), 2000);
+    } catch {
+      // The browser refused the clipboard; the text is on screen to select by hand.
     }
   }
 
@@ -390,7 +413,7 @@ export default function UsersPage() {
             </DropdownMenuItem>
           )}
           {canResetPassword && (
-            <DropdownMenuItem onSelect={() => void userAction(u, 'reset-password', `Give ${u.email} a new password? They will be signed out everywhere.`, 'New password made')}>
+            <DropdownMenuItem onSelect={() => setReset({ user: u, step: 'confirm' })}>
               Reset password
             </DropdownMenuItem>
           )}
@@ -701,24 +724,86 @@ export default function UsersPage() {
 
       <FirmSignInSettings withoutTwoStep={users.filter(u => !u.deactivated_at && !u.two_step_enabled).length} />
 
-      {/* A dialog, not a card at the top of the page: Reset password is on each row's
-          menu, and a firm admin low on the page saw nothing happen (12-01). No email
-          goes out for this; the admin passes the password on. */}
-      <Dialog open={resetResult !== null} onOpenChange={o => { if (!o) setResetResult(null); }}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>New password for {resetResult?.email}</DialogTitle></DialogHeader>
-          <div className="space-y-3 px-6 py-4 text-sm">
-            <p className="text-muted-foreground">
-              They were signed out everywhere. Pass this on now: it is not shown again, and no
-              email is sent. They choose their own password the next time they sign in.
-            </p>
-            <div className="rounded-md bg-muted p-3 font-mono text-sm break-all">{resetResult?.password}</div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => { if (resetResult) void navigator.clipboard?.writeText(resetResult.password); }}>Copy</Button>
-            <Button onClick={() => setResetResult(null)}>Done</Button>
-          </DialogFooter>
-        </DialogContent>
+      {/* Reset password, in one dialog over the page: it was a card at the top of the page,
+          out of view from a row lower down, so a firm admin saw nothing happen (12-01).
+          No email goes out for this; the admin sends the password on. */}
+      <Dialog open={reset !== null} onOpenChange={o => { if (!o && reset?.step !== 'working') setReset(null); }}>
+        {reset && (() => {
+          const name = reset.user.full_name || reset.user.email;
+          const first = name.split(' ')[0] ?? name;
+          const signInUrl = `${window.location.origin}/login`;
+          if (reset.step !== 'done' || !reset.password) {
+            return (
+              <DialogContent>
+                <DialogHeader><DialogTitle>Reset {name}'s password?</DialogTitle></DialogHeader>
+                <div className="space-y-3 px-6 py-4 text-sm">
+                  <p>
+                    You'll get a temporary password to send to {first}. They sign in with it, then
+                    choose their own.
+                  </p>
+                  <p className="text-muted-foreground">
+                    Their current password stops working now, and they're signed out on every device.
+                  </p>
+                  {reset.error && <p className="text-destructive">{reset.error}</p>}
+                </div>
+                <DialogFooter>
+                  <Button variant="ghost" onClick={() => setReset(null)} disabled={reset.step === 'working'}>Cancel</Button>
+                  <Button onClick={() => void confirmReset()} disabled={reset.step === 'working'}>
+                    <KeyRound className="mr-1.5 h-4 w-4" />
+                    {reset.step === 'working' ? 'Resetting…' : 'Reset password'}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            );
+          }
+          const password = reset.password;
+          const message = `Hi ${first}, I've reset your Accmatica password.\n\n`
+            + `1. Go to ${signInUrl}\n`
+            + `2. Sign in with ${reset.user.email} and this temporary password: ${password}\n`
+            + `3. You'll then choose your own password.`;
+          return (
+            // A click outside doesn't close it: the password is shown only this once.
+            <DialogContent onInteractOutside={e => e.preventDefault()}>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <CheckCircle2 className="h-5 w-5 text-emerald-600" /> New password for {name}
+                </DialogTitle>
+              </DialogHeader>
+              <div className="space-y-4 px-6 py-5 text-sm">
+                <div className="rounded-lg border-2 border-emerald-500/40 bg-emerald-50 px-4 py-5 text-center">
+                  <p className="text-xs font-medium uppercase tracking-wide text-emerald-800">Temporary password</p>
+                  <p className="mt-2 select-all break-all font-mono text-3xl font-semibold tracking-wide text-foreground" data-testid="temp-password">
+                    {password}
+                  </p>
+                  <Button size="sm" variant="outline" className="mt-4 bg-background" onClick={() => void copyText('password', password)}>
+                    {copied === 'password'
+                      ? <><Check className="mr-1.5 h-4 w-4 text-emerald-600" /> Copied</>
+                      : <><Copy className="mr-1.5 h-4 w-4" /> Copy password</>}
+                  </Button>
+                </div>
+                <div>
+                  <p className="font-medium">Send it to {first}</p>
+                  <ol className="mt-1.5 list-decimal space-y-1 pl-5 text-muted-foreground">
+                    <li>Go to <span className="text-foreground">{signInUrl}</span></li>
+                    <li>Sign in with <span className="text-foreground">{reset.user.email}</span> and the password above</li>
+                    <li>Choose their own password</li>
+                  </ol>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Shown only this once, and nothing is emailed. If it gets lost, reset it again.
+                </p>
+              </div>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => void copyText('message', message)}>
+                  {copied === 'message'
+                    ? <><Check className="mr-1.5 h-4 w-4 text-emerald-600" /> Message copied</>
+                    : <><Copy className="mr-1.5 h-4 w-4" /> Copy message to send</>}
+                </Button>
+                <Button onClick={() => setReset(null)}>Done</Button>
+              </DialogFooter>
+            </DialogContent>
+          );
+        })()}
       </Dialog>
 
       <Dialog open={promoteConfirm !== null} onOpenChange={o => { if (!o) setPromoteConfirm(null); }}>

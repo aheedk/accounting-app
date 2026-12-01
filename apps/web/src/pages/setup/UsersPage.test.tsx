@@ -260,17 +260,55 @@ describe('UsersPage', () => {
 
   // 12-01: a firm admin reset a login's password from its row, low on the page,
   // and saw nothing: the new password went into a card at the top, out of view.
-  it('shows a reset password in a dialog, not only at the top of the page, and says so on the row', async () => {
-    apiPost.mockResolvedValue({ data: { plaintext_password: 'Temp-Pass-1234' } });
+  const dialogButton = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b => b.textContent?.includes(label))!;
+  const openReset = async () => {
+    await act(async () => { menuItem(rowFor('other@firm.test'), 'Reset password')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+  };
+
+  it('asks in the app before resetting a password, and Cancel changes nothing', async () => {
     await render();
-    const other = rowFor('other@firm.test');
-    await act(async () => { menuItem(other, 'Reset password')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
+    await openReset();
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Reset other@firm.test's password?");
+    expect(window.confirm).not.toHaveBeenCalled();
+    await act(async () => { dialogButton('Cancel').click(); });
+    expect(apiPost).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('shows the new password large in the dialog, with a message to send, and says so on the row', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    apiPost.mockResolvedValue({ data: { plaintext_password: 'Kp7m-Xq4r-Hn9t-Wb3d' } });
+    await render();
+    await openReset();
+    await act(async () => { dialogButton('Reset password').click(); await Promise.resolve(); });
 
     expect(apiPost).toHaveBeenCalledWith('/me/firm/users/other/reset-password');
-    const dialog = document.querySelector('[role="dialog"]');
-    expect(dialog?.textContent).toContain('Temp-Pass-1234');
-    expect(dialog?.textContent).toContain('other@firm.test');
+    expect(document.querySelector('[data-testid="temp-password"]')?.textContent).toBe('Kp7m-Xq4r-Hn9t-Wb3d');
     expect(rowFor('other@firm.test').textContent).toContain('New password made');
+
+    await act(async () => { dialogButton('Copy password').click(); await Promise.resolve(); });
+    expect(writeText).toHaveBeenLastCalledWith('Kp7m-Xq4r-Hn9t-Wb3d');
+    expect(dialogButton('Copied')).toBeDefined();
+
+    await act(async () => { dialogButton('Copy message to send').click(); await Promise.resolve(); });
+    const message = writeText.mock.lastCall?.[0] as string;
+    expect(message).toContain('Kp7m-Xq4r-Hn9t-Wb3d');
+    expect(message).toContain('other@firm.test');
+    expect(message).toContain(`${window.location.origin}/login`);
+
+    await act(async () => { dialogButton('Done').click(); });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('keeps the dialog open with the reason when the reset fails', async () => {
+    apiPost.mockRejectedValue({ response: { data: { error: { message: 'Not allowed' } } } });
+    await render();
+    await openReset();
+    await act(async () => { dialogButton('Reset password').click(); await Promise.resolve(); });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Not allowed');
+    expect(document.querySelector('[data-testid="temp-password"]')).toBeNull();
   });
 
   it("hides Switch off and Delete for the only active firm admin, and for your own row", async () => {
