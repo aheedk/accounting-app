@@ -390,7 +390,7 @@ export default function UsersPage() {
             </DropdownMenuItem>
           )}
           {canResetPassword && (
-            <DropdownMenuItem onSelect={() => void userAction(u, 'reset-password', `Give ${u.email} a new password? They will be signed out everywhere.`)}>
+            <DropdownMenuItem onSelect={() => void userAction(u, 'reset-password', `Give ${u.email} a new password? They will be signed out everywhere.`, 'New password made')}>
               Reset password
             </DropdownMenuItem>
           )}
@@ -516,24 +516,6 @@ export default function UsersPage() {
             )}
             <div>
               <Button variant="outline" size="sm" onClick={() => setCreatedUser(null)}>Dismiss</Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {resetResult && (
-        <Card className="border-emerald-500/40">
-          <CardHeader>
-            <CardTitle className="text-emerald-700">New password</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3 text-sm">
-            <p>
-              <strong>{resetResult.email}</strong> has a new password and was signed out everywhere.
-              Pass it on now — it will not be shown again. They choose their own the next time they sign in.
-            </p>
-            <div className="rounded-md bg-muted p-3 font-mono text-sm break-all">{resetResult.password}</div>
-            <div>
-              <Button variant="outline" size="sm" onClick={() => setResetResult(null)}>Dismiss</Button>
             </div>
           </CardContent>
         </Card>
@@ -718,6 +700,26 @@ export default function UsersPage() {
       </Card>
 
       <FirmSignInSettings withoutTwoStep={users.filter(u => !u.deactivated_at && !u.two_step_enabled).length} />
+
+      {/* A dialog, not a card at the top of the page: Reset password is on each row's
+          menu, and a firm admin low on the page saw nothing happen (12-01). No email
+          goes out for this; the admin passes the password on. */}
+      <Dialog open={resetResult !== null} onOpenChange={o => { if (!o) setResetResult(null); }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>New password for {resetResult?.email}</DialogTitle></DialogHeader>
+          <div className="space-y-3 px-6 py-4 text-sm">
+            <p className="text-muted-foreground">
+              They were signed out everywhere. Pass this on now: it is not shown again, and no
+              email is sent. They choose their own password the next time they sign in.
+            </p>
+            <div className="rounded-md bg-muted p-3 font-mono text-sm break-all">{resetResult?.password}</div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { if (resetResult) void navigator.clipboard?.writeText(resetResult.password); }}>Copy</Button>
+            <Button onClick={() => setResetResult(null)}>Done</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={promoteConfirm !== null} onOpenChange={o => { if (!o) setPromoteConfirm(null); }}>
         <DialogContent>

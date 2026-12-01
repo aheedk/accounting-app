@@ -258,6 +258,21 @@ describe('UsersPage', () => {
     expect(rowFor('active@firm.test').textContent).toContain('Signed out everywhere');
   });
 
+  // 12-01: a firm admin reset a login's password from its row, low on the page,
+  // and saw nothing: the new password went into a card at the top, out of view.
+  it('shows a reset password in a dialog, not only at the top of the page, and says so on the row', async () => {
+    apiPost.mockResolvedValue({ data: { plaintext_password: 'Temp-Pass-1234' } });
+    await render();
+    const other = rowFor('other@firm.test');
+    await act(async () => { menuItem(other, 'Reset password')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); await Promise.resolve(); });
+
+    expect(apiPost).toHaveBeenCalledWith('/me/firm/users/other/reset-password');
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain('Temp-Pass-1234');
+    expect(dialog?.textContent).toContain('other@firm.test');
+    expect(rowFor('other@firm.test').textContent).toContain('New password made');
+  });
+
   it("hides Switch off and Delete for the only active firm admin, and for your own row", async () => {
     apiGet.mockImplementation((url: string) => {
       if (url === '/me/firm/users') {

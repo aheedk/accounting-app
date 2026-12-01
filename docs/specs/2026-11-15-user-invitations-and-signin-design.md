@@ -88,8 +88,17 @@ whether or not real mail goes out, so local dev and the test suite need no key, 
 thing that doesn't work without it is the actual delivery. **This is the one real-world
 prerequisite the user has to supply**: an actual `RESEND_API_KEY` (resend.com/api-keys,
 free: 100/day, no card). `EMAIL_FROM` defaults to `onboarding@resend.dev`, which every
-Resend account may send from with no domain verification, so sending works the moment a
-key is added; a custom `EMAIL_FROM` needs that domain verified there first.
+Resend account may send from with no domain verification, **but only to the Resend
+account's own address** (Resend refuses anyone else with a 403, "You can only send testing
+emails to your own email address"; corrected 12-01). So for the firm's people to get
+invitations and reset links, a domain has to be verified at resend.com/domains (DNS records
+at whoever hosts the domain) and `EMAIL_FROM` set to an address on it. The links point at
+`APP_PUBLIC_URL`, which in production must be the web app's address, not the default
+`http://localhost:5173`.
+
+**Reset password shows the new password in a dialog (12-01).** It was a card at the top of
+Setup → Users; a firm admin who chose Reset password from a row low on the page saw nothing
+happen. The row also flashes "New password made". No email is sent for this one.
 
 **Decision — a failed send is surfaced, not just logged (11-16 follow-up).** `sendEmail()`
 returns whether it actually went out. `createUser` and `resendInvitation` pass that back as

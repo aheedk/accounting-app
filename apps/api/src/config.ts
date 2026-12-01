@@ -21,9 +21,9 @@ const schema = z.object({
   APP_PUBLIC_URL: z.string().url().default('http://localhost:5173'),
   // Without this, invitation/reset emails are logged instead of sent — see
   // services/notifications/emailService.ts. Get a key at resend.com/api-keys
-  // (free: 100/day). EMAIL_FROM must be on a domain verified there, EXCEPT
-  // onboarding@resend.dev, which every account may send from with no
-  // verification — the default, so sending works the moment a key is added.
+  // (free: 100/day). EMAIL_FROM must be on a domain verified there. The default,
+  // onboarding@resend.dev, needs no verification but Resend delivers it only to
+  // the Resend account's own address and refuses everyone else (403).
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().default('Accmatica <onboarding@resend.dev>'),
   // Social sign-in (account linking, not self-registration — see
