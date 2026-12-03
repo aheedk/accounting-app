@@ -221,3 +221,20 @@ export function socialAccountLinkedEmail(input: { to: string; provider: 'Google'
     }),
   };
 }
+
+// docs/specs/2026-12-03-sign-in-methods-design.md
+export function signInCodeEmail(input: { to: string; code: string; appName?: string }): Email {
+  const appName = input.appName ?? 'Accmatica';
+  return {
+    to: input.to,
+    subject: `${input.code} is your ${appName} verification code`,
+    html: layout({
+      heading: 'Your verification code',
+      bodyHtml: `
+        <p>Enter this code to sign in to ${escapeHtml(appName)}:</p>
+        <p style="font-size:28px; font-weight:700; letter-spacing:6px; text-align:center; margin:16px 0;">${escapeHtml(input.code)}</p>
+        <p>It expires in 10 minutes. If you didn't try to sign in, you can ignore this email, and no one can get in without the code.</p>`,
+    }),
+    devPreviewUrl: `code ${input.code}`,
+  };
+}

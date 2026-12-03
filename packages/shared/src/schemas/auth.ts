@@ -75,3 +75,42 @@ export const loginResponseSchema = z.object({
   })),
 });
 export type LoginResponse = z.infer<typeof loginResponseSchema>;
+
+// ── Choosing how to sign in (docs/specs/2026-12-03-sign-in-methods-design.md)
+export const SIGN_IN_CODE_CHANNELS = ['email', 'sms', 'voice'] as const;
+export type SignInCodeChannel = (typeof SIGN_IN_CODE_CHANNELS)[number];
+export type SignInMethod =
+  | { kind: 'passkey' }
+  | { kind: 'password' }
+  | { kind: 'sms' | 'voice' | 'email'; hint: string };
+
+export const signInOptionsSchema = z.object({ email: z.string().email().max(254) });
+export const sendSignInCodeSchema = z.object({
+  email: z.string().email().max(254),
+  channel: z.enum(SIGN_IN_CODE_CHANNELS),
+});
+export const verifySignInCodeSchema = z.object({
+  email: z.string().email().max(254),
+  channel: z.enum(SIGN_IN_CODE_CHANNELS),
+  code: z.string().regex(/^\d{6}$/, 'Enter the 6 digits'),
+  // The authenticator-app code, for a login with the second step on.
+  totp_code: z.string().regex(/^\d{6}$/).optional(),
+  client: z.enum(['web', 'mobile']).optional(),
+});
+export const passkeyOptionsSchema = z.object({ email: z.string().email().max(254).optional() });
+// The browser's WebAuthn response is checked in full by @simplewebauthn/server.
+export const passkeyVerifySchema = z.object({
+  challenge_id: z.string().uuid(),
+  response: z.record(z.unknown()),
+  client: z.enum(['web', 'mobile']).optional(),
+});
+export const passkeyRegisterVerifySchema = z.object({
+  challenge_id: z.string().uuid(),
+  response: z.record(z.unknown()),
+  label: z.string().trim().min(1).max(60).optional(),
+});
+// US numbers may be typed without +1; anything else needs its country code.
+export const signInPhoneSchema = z.object({
+  phone: z.string().trim().min(7).max(25).regex(/^[+\d\s().-]+$/, 'Enter a phone number'),
+});
+export const phoneConfirmSchema = z.object({ code: z.string().regex(/^\d{6}$/, 'Enter the 6 digits') });

@@ -12,12 +12,16 @@ import { roleLabel } from '@/lib/roleAccess';
 import { describeBrowser } from '@/lib/browserName';
 import { ChangePasswordForm } from '@/components/account/ChangePasswordForm';
 import { TwoStepSetupForm } from '@/components/account/TwoStepSetupForm';
+import { PasskeysCard, PhoneCard } from '@/components/account/SignInMethodsCards';
 
 type Session = { id: string; started_at: string; last_active_at: string; user_agent: string | null; ip_address: string | null; current: boolean };
 type Account = {
   email: string; two_step_enabled: boolean; two_step_required: boolean; sessions: Session[];
   password_changed_at: string | null;
   social: { google: boolean; microsoft: boolean };
+  /** Masked, e.g. (***) ***-**71; null when none is confirmed. */
+  phone: string | null;
+  phone_codes_available: boolean;
 };
 
 // The signed-in person's own login: password, the second step of signing in,
@@ -116,6 +120,10 @@ export default function AccountPage() {
           />
         </CardContent>
       </Card>
+
+      <PasskeysCard />
+
+      <PhoneCard phone={account?.phone ?? null} available={account?.phone_codes_available ?? false} onChanged={reload} />
 
       <Card>
         <CardHeader><CardTitle>Connected accounts</CardTitle></CardHeader>

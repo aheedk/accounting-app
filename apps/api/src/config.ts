@@ -37,6 +37,14 @@ const schema = z.object({
   MICROSOFT_CALLBACK_URL: z.string().optional(),
   // 'common' accepts both personal Microsoft accounts and work/school (Azure AD) ones.
   MICROSOFT_TENANT_ID: z.string().default('common'),
+  // Text and call sign-in codes (services/notifications/smsService.ts). Without
+  // all three, a code is logged instead of sent outside production, and the
+  // text/call options are not offered in production.
+  TWILIO_ACCOUNT_SID: z.string().optional(),
+  TWILIO_AUTH_TOKEN: z.string().optional(),
+  TWILIO_FROM_NUMBER: z.string().optional(),
+  // Passkeys are bound to this domain. Defaults to APP_PUBLIC_URL's hostname.
+  WEBAUTHN_RP_ID: z.string().optional(),
 });
 
 export const config = schema.parse(process.env);

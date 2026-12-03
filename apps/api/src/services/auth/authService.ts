@@ -166,6 +166,81 @@ function ctxFromLogin(user: { id: string; firm_id: string; role: UserRole }, met
   };
 }
 
+/** A login held after too many wrong tries is refused before anything else is checked. */
+export function assertNotLocked(user: { locked_until: unknown } | undefined): void {
+  if (user?.locked_until && new Date(user.locked_until as string).getTime() > Date.now()) {
+    const minutes = Math.max(1, Math.ceil((new Date(user.locked_until as string).getTime() - Date.now()) / 60000));
+    throw new AuthError(ERR.ACCOUNT_LOCKED,
+      `Too many wrong tries. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}, or ask a firm admin to reset the password.`);
+  }
+}
+
+/**
+ * A wrong password or a wrong code: recorded, counted, and after enough of them the login is held.
+ * Committed on its own so it survives the failure thrown after it.
+ */
+export async function recordFailedSignIn(
+  db: Kysely<DB>, user: Selectable<UsersTable>, meta: ReqMeta, reason: 'password' | 'code' | 'sign_in_code',
+): Promise<void> {
+  const count = user.failed_login_count + 1;
+  const lock = count >= MAX_FAILED_LOGINS;
+  await db.transaction().execute(async (trx) => {
+    await trx.updateTable('users').set({
+      failed_login_count: lock ? 0 : count,
+      locked_until: lock ? new Date(Date.now() + LOCK_MINUTES * 60000).toISOString() : null,
+    }).where('id', '=', user.id).execute();
+    await auditRecord(trx, ctxFromLogin(user, meta), {
+      action: AUDIT.AUTH_LOGIN_FAILED,
+      entity_type: 'user',
+      entity_id: user.id,
+      before: null,
+      after: { email: user.email, reason, locked: lock },
+    });
+  });
+}
+
+/** Switched off, or the address never confirmed. `emailProven` skips the second: an emailed code proves it. */
+export function assertMaySignIn(user: Selectable<UsersTable>, emailProven = false): void {
+  if (user.deactivated_at) {
+    throw new AuthError(ERR.FORBIDDEN, 'This login has been switched off. Ask a firm admin.');
+  }
+  // Set by accepting the invitation link, or an admin handing over a
+  // password directly — both confirm the address. So does an emailed code.
+  if (!user.email_verified && !emailProven) {
+    throw new AuthError(ERR.FORBIDDEN, 'Please check your email to verify your account before signing in.');
+  }
+}
+
+/** The authenticator-app step, for a login that has it on. Throws TWO_STEP_REQUIRED with no code. */
+export async function checkTwoStep(
+  db: Kysely<DB>, user: Selectable<UsersTable>, code: string | undefined, meta: ReqMeta,
+): Promise<void> {
+  if (!user.totp_enabled_at || !user.totp_secret) return;
+  if (!code) {
+    throw new AuthError(ERR.TWO_STEP_REQUIRED, 'Enter the 6-digit code from your authenticator app.');
+  }
+  const step = totpStep(decryptField(user.totp_secret), code);
+  // A code is good once: its step must come after the last one accepted. The
+  // check and the save are one statement, so two sign-ins with one code cannot both pass.
+  const taken = step === null ? undefined : await db.updateTable('users').set({ totp_last_step: step })
+    .where('id', '=', user.id)
+    .where(eb => eb.or([eb('totp_last_step', 'is', null), eb('totp_last_step', '<', String(step))]))
+    .returning('id').executeTakeFirst();
+  if (!taken) {
+    await recordFailedSignIn(db, user, meta, 'code');
+    throw new AuthError(ERR.INVALID_CREDENTIALS, step === null
+      ? 'That code is not right. Check the app and try again.'
+      : 'That code was already used. Wait for the next one.');
+  }
+}
+
+export async function findLoginByEmail(db: Kysely<DB>, email: string): Promise<Selectable<UsersTable> | undefined> {
+  return db.selectFrom('users').selectAll()
+    .where(sql`lower(email)`, '=', email.trim().toLowerCase())
+    .where('deleted_at', 'is', null)
+    .executeTakeFirst();
+}
+
 export async function login(
   db: Kysely<DB>, input: LoginInput, meta: ReqMeta, tokenType: RefreshTokenType = 'web',
 ): Promise<LoginResult> {
@@ -178,32 +253,7 @@ export async function login(
     .where('deleted_at', 'is', null)
     .executeTakeFirst();
 
-  // A login held after too many wrong tries is refused before the password is looked at.
-  if (preUser?.locked_until && new Date(preUser.locked_until).getTime() > Date.now()) {
-    const minutes = Math.max(1, Math.ceil((new Date(preUser.locked_until).getTime() - Date.now()) / 60000));
-    throw new AuthError(ERR.ACCOUNT_LOCKED,
-      `Too many wrong tries. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}, or ask a firm admin to reset the password.`);
-  }
-
-  // A wrong password or a wrong code: recorded, counted, and after enough of them the login is held.
-  // Committed on its own so it survives the failure thrown after it.
-  async function failed(user: NonNullable<typeof preUser>, reason: 'password' | 'code'): Promise<void> {
-    const count = user.failed_login_count + 1;
-    const lock = count >= MAX_FAILED_LOGINS;
-    await db.transaction().execute(async (trx) => {
-      await trx.updateTable('users').set({
-        failed_login_count: lock ? 0 : count,
-        locked_until: lock ? new Date(Date.now() + LOCK_MINUTES * 60000).toISOString() : null,
-      }).where('id', '=', user.id).execute();
-      await auditRecord(trx, ctxFromLogin(user, meta), {
-        action: AUDIT.AUTH_LOGIN_FAILED,
-        entity_type: 'user',
-        entity_id: user.id,
-        before: null,
-        after: { email: input.email, reason, locked: lock },
-      });
-    });
-  }
+  assertNotLocked(preUser);
 
   const passwordOk = preUser
     ? await verifyPassword(input.password, preUser.password_hash)
@@ -211,41 +261,15 @@ export async function login(
   if (!preUser || !passwordOk) {
     // If the user is unknown there is no firm to attribute the attempt to
     // (audit_logs.firm_id is NOT NULL), so nothing is recorded for it.
-    if (preUser) await failed(preUser, 'password');
+    if (preUser) await recordFailedSignIn(db, preUser, meta, 'password');
     throw new AuthError(ERR.INVALID_CREDENTIALS, 'Invalid email or password');
   }
 
   // Said only to someone who knows the password.
-  if (preUser.deactivated_at) {
-    throw new AuthError(ERR.FORBIDDEN, 'This login has been switched off. Ask a firm admin.');
-  }
+  assertMaySignIn(preUser);
+  await checkTwoStep(db, preUser, input.code, meta);
 
-  // Set by accepting the invitation link, or an admin handing over a
-  // password directly — both confirm the address. Nothing else does.
-  if (!preUser.email_verified) {
-    throw new AuthError(ERR.FORBIDDEN, 'Please check your email to verify your account before signing in.');
-  }
-
-  if (preUser.totp_enabled_at && preUser.totp_secret) {
-    if (!input.code) {
-      throw new AuthError(ERR.TWO_STEP_REQUIRED, 'Enter the 6-digit code from your authenticator app.');
-    }
-    const step = totpStep(decryptField(preUser.totp_secret), input.code);
-    // A code is good once: its step must come after the last one accepted. The
-    // check and the save are one statement, so two sign-ins with one code cannot both pass.
-    const taken = step === null ? undefined : await db.updateTable('users').set({ totp_last_step: step })
-      .where('id', '=', preUser.id)
-      .where(eb => eb.or([eb('totp_last_step', 'is', null), eb('totp_last_step', '<', String(step))]))
-      .returning('id').executeTakeFirst();
-    if (!taken) {
-      await failed(preUser, 'code');
-      throw new AuthError(ERR.INVALID_CREDENTIALS, step === null
-        ? 'That code is not right. Check the app and try again.'
-        : 'That code was already used. Wait for the next one.');
-    }
-  }
-
-  return completeSignIn(db, preUser, meta, tokenType);
+  return completeSignIn(db, preUser, meta, tokenType, 'password');
 }
 
 /**
@@ -260,6 +284,8 @@ export async function completeSignIn(
   preUser: Selectable<UsersTable>,
   meta: ReqMeta,
   tokenType: RefreshTokenType = 'web',
+  /** How the person proved who they are, for the audit trail. */
+  method: 'password' | 'passkey' | 'email_code' | 'sms_code' | 'voice_code' | 'google' | 'microsoft' | 'invitation' = 'password',
 ): Promise<LoginResult> {
   const firm = await firmSignInSettings(db, preUser.firm_id);
 
@@ -284,7 +310,7 @@ export async function completeSignIn(
       entity_type: 'user',
       entity_id: user.id,
       before: null,
-      after: { email: user.email },
+      after: { email: user.email, method },
     });
 
     await noteSignIn(trx, ctxFromLogin(user, meta), user, meta, user.last_login_at === null);

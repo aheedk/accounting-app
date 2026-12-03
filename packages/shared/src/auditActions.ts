@@ -292,6 +292,14 @@ export const AUDIT = {
   AUTH_SOCIAL_LINK: 'auth.social_link',
   AUTH_SOCIAL_UNLINK: 'auth.social_unlink',
   AUTH_NEW_DEVICE_ALERT: 'auth.new_device_alert',
+
+  // Sign-in methods: passkeys and text/call/email codes
+  // (docs/specs/2026-12-03-sign-in-methods-design.md)
+  AUTH_SIGN_IN_CODE_SENT: 'auth.sign_in_code_sent',
+  AUTH_PASSKEY_ADD: 'auth.passkey_add',
+  AUTH_PASSKEY_REMOVE: 'auth.passkey_remove',
+  AUTH_PHONE_SET: 'auth.phone_set',
+  AUTH_PHONE_REMOVE: 'auth.phone_remove',
 } as const;
 
 export type AuditAction = (typeof AUDIT)[keyof typeof AUDIT];

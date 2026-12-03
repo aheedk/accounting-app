@@ -98,6 +98,9 @@ export interface UsersTable {
   // date shown on My account. See docs/specs/2026-11-17-auth-email-lifecycle-and-social-login-design.md.
   google_id: string | null;
   microsoft_id: string | null;
+  // Migration 0121: the phone text/call sign-in codes go to (docs/specs/2026-12-03-sign-in-methods-design.md).
+  phone_e164: string | null;
+  phone_verified_at: Timestamp | null;
   avatar_url: string | null;
   password_changed_at: Timestamp | null;
 }
@@ -110,6 +113,32 @@ export interface UserDevicesTable {
   device_label: string | null;
   ip_address: string | null;
   last_seen: Generated<Timestamp>;
+  created_at: Generated<Timestamp>;
+}
+
+export interface UserPasskeysTable {
+  id: Generated<string>;
+  user_id: string;
+  credential_id: string;
+  public_key: Buffer;
+  sign_count: ColumnType<string, string | number | undefined, string | number>;
+  transports: Generated<string[]>;
+  label: string;
+  last_used_at: Timestamp | null;
+  created_at: Generated<Timestamp>;
+}
+
+export type SignInChallengePurpose = 'email_code' | 'sms_code' | 'voice_code' | 'phone_verify' | 'passkey_auth' | 'passkey_register';
+
+export interface SignInChallengesTable {
+  id: Generated<string>;
+  user_id: string | null;
+  purpose: SignInChallengePurpose;
+  secret: string;
+  target: string | null;
+  attempts: Generated<number>;
+  expires_at: Timestamp;
+  consumed_at: Timestamp | null;
   created_at: Generated<Timestamp>;
 }
 
@@ -1239,6 +1268,8 @@ export interface DB {
   businesses: BusinessesTable;
   users: UsersTable;
   user_devices: UserDevicesTable;
+  user_passkeys: UserPasskeysTable;
+  sign_in_challenges: SignInChallengesTable;
   user_business_access: UserBusinessAccessTable;
   refresh_tokens: RefreshTokensTable;
   firm_roles: FirmRolesTable;

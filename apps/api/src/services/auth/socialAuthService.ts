@@ -148,7 +148,7 @@ export async function signInWithProfile(db: Kysely<DB>, provider: Provider, prof
 
   if (user.deactivated_at) throw new AuthError(ERR.FORBIDDEN, 'This login has been switched off. Ask a firm admin.');
   if (justLinked) await sendEmail(socialAccountLinkedEmail({ to: user.email, provider: PROVIDER_LABEL[provider] }));
-  return completeSignIn(db, user, meta);
+  return completeSignIn(db, user, meta, 'web', provider);
 }
 
 /** The provider redirected back with a code — resolves it to a profile and signs in. */

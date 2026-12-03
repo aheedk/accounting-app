@@ -8,6 +8,8 @@ import * as invitation from '../services/auth/invitationService.js';
 import * as passwordReset from '../services/auth/passwordResetService.js';
 import * as primaryAdminSvc from '../services/admin/primaryAdminService.js';
 import * as social from '../services/auth/socialAuthService.js';
+import * as methods from '../services/auth/signInMethodsService.js';
+import * as passkeys from '../services/auth/passkeyService.js';
 import { requireAuth } from '../middleware/auth.js';
 import type { ServiceCtx } from '../lib/ctx.js';
 import { config } from '../config.js';
@@ -66,6 +68,77 @@ router.post('/auth/login', async (req, res, next) => {
       void _rt;
       res.json(publicOut);
     }
+  } catch (e) { next(e); }
+});
+
+// ── Choosing how to sign in: email first, then passkey, password, or a code
+// by text, call or email. Spec: docs/specs/2026-12-03-sign-in-methods-design.md
+
+type SignInOutcome = Awaited<ReturnType<typeof login>>;
+
+/** Sends a sign-in result the way /auth/login does: the refresh token in a cookie for a browser, in the body for the app. */
+function sendSignIn(res: Response, out: SignInOutcome, tokenType: 'web' | 'mobile'): void {
+  const { refresh_expires_at: expiresAt, ...withToken } = out;
+  if (tokenType === 'mobile') { res.json(withToken); return; }
+  setRefreshCookie(res, out.refresh_token, expiresAt);
+  const { refresh_token: _rt, ...publicOut } = withToken;
+  void _rt;
+  res.json(publicOut);
+}
+
+/** The same per-address hold /auth/login applies, around any other way of signing in. */
+async function throttled(req: Request, attempt: () => Promise<SignInOutcome>): Promise<SignInOutcome> {
+  const address = req.ip ?? 'unknown';
+  const refusal = addressRefusal(address);
+  if (refusal) throw new AuthError(ERR.ACCOUNT_LOCKED, refusal);
+  try {
+    const out = await attempt();
+    clearSignInFailures(address);
+    return out;
+  } catch (e: unknown) {
+    if (e instanceof AuthError && e.code === ERR.INVALID_CREDENTIALS) recordFailedSignIn(address);
+    throw e;
+  }
+}
+
+router.post('/auth/sign-in/options', async (req, res, next) => {
+  try {
+    const { email } = schemas.signInOptionsSchema.parse(req.body);
+    res.json(await methods.signInOptions(db, email));
+  } catch (e) { next(e); }
+});
+
+router.post('/auth/sign-in/code', async (req, res, next) => {
+  try {
+    const refusal = addressRefusal(req.ip ?? 'unknown');
+    if (refusal) throw new AuthError(ERR.ACCOUNT_LOCKED, refusal);
+    const body = schemas.sendSignInCodeSchema.parse(req.body);
+    await methods.sendSignInCode(db, body.email, body.channel, reqMeta(req));
+    // The same answer whether or not the email has a login.
+    res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
+router.post('/auth/sign-in/code/verify', async (req, res, next) => {
+  try {
+    const body = schemas.verifySignInCodeSchema.parse(req.body);
+    const tokenType = body.client === 'mobile' ? 'mobile' : 'web';
+    sendSignIn(res, await throttled(req, () => methods.signInWithCode(db, body, reqMeta(req), tokenType)), tokenType);
+  } catch (e) { next(e); }
+});
+
+router.post('/auth/sign-in/passkey/options', async (req, res, next) => {
+  try {
+    const body = schemas.passkeyOptionsSchema.parse(req.body);
+    res.json(await passkeys.authenticationOptions(db, body));
+  } catch (e) { next(e); }
+});
+
+router.post('/auth/sign-in/passkey/verify', async (req, res, next) => {
+  try {
+    const body = schemas.passkeyVerifySchema.parse(req.body);
+    const tokenType = body.client === 'mobile' ? 'mobile' : 'web';
+    sendSignIn(res, await throttled(req, () => passkeys.signInWithPasskey(db, body, reqMeta(req), tokenType)), tokenType);
   } catch (e) { next(e); }
 });
 
@@ -337,6 +410,52 @@ router.post('/auth/two-step/off', requireAuth, async (req, res, next) => {
     await db.transaction().execute(trx => account.turnOffTwoStep(trx, ctxFromReq(req), body));
     res.json({ ok: true });
   } catch (e) { await countIfWrongPassword(req, e); next(e); }
+});
+
+// Passkeys and the phone for text/call codes, from My account.
+router.get('/auth/passkeys', requireAuth, async (req, res, next) => {
+  try { res.json({ passkeys: await passkeys.listPasskeys(db, req.auth!.user_id) }); }
+  catch (e) { next(e); }
+});
+
+router.post('/auth/passkeys/options', requireAuth, async (req, res, next) => {
+  try { res.json(await db.transaction().execute(trx => passkeys.registrationOptions(trx, ctxFromReq(req)))); }
+  catch (e) { next(e); }
+});
+
+router.post('/auth/passkeys', requireAuth, async (req, res, next) => {
+  try {
+    const body = schemas.passkeyRegisterVerifySchema.parse(req.body);
+    res.json(await db.transaction().execute(trx => passkeys.registerPasskey(trx, ctxFromReq(req), body)));
+  } catch (e) { next(e); }
+});
+
+router.delete('/auth/passkeys/:id', requireAuth, async (req, res, next) => {
+  try {
+    await db.transaction().execute(trx => passkeys.removePasskey(trx, ctxFromReq(req), req.params['id']!));
+    res.json({ ok: true });
+  } catch (e) { next(e); }
+});
+
+router.post('/auth/phone', requireAuth, async (req, res, next) => {
+  try {
+    const body = schemas.signInPhoneSchema.parse(req.body);
+    res.json(await db.transaction().execute(trx => methods.startPhoneChange(trx, ctxFromReq(req), body)));
+  } catch (e) { next(e); }
+});
+
+router.post('/auth/phone/confirm', requireAuth, async (req, res, next) => {
+  try {
+    const body = schemas.phoneConfirmSchema.parse(req.body);
+    res.json(await methods.confirmPhone(db, ctxFromReq(req), body));
+  } catch (e) { next(e); }
+});
+
+router.delete('/auth/phone', requireAuth, async (req, res, next) => {
+  try {
+    await db.transaction().execute(trx => methods.removePhone(trx, ctxFromReq(req)));
+    res.json({ ok: true });
+  } catch (e) { next(e); }
 });
 
 export default router;

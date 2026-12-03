@@ -1,3 +1,5 @@
+import { maskPhone } from './signInMethodsService.js';
+import { phoneCodesAvailable } from '../notifications/smsService.js';
 import { type Kysely, sql, type Transaction } from 'kysely';
 import { AUDIT, ERR, passwordProblem } from '@accounting/shared';
 import type { DB } from '../../db/types.js';
@@ -179,7 +181,7 @@ export async function signOutSessions(
 /** Whether the second step is on for this user, and whether their firm requires it. */
 export async function accountStatus(db: Kysely<DB>, user_id: string) {
   const user = await db.selectFrom('users')
-    .select(['email', 'firm_id', 'totp_enabled_at', 'google_id', 'microsoft_id', 'password_changed_at'])
+    .select(['email', 'firm_id', 'totp_enabled_at', 'google_id', 'microsoft_id', 'password_changed_at', 'phone_e164', 'phone_verified_at'])
     .where('id', '=', user_id).where('deleted_at', 'is', null).executeTakeFirst();
   if (!user) throw new NotFoundError('user', user_id);
   const firm = await firmSignInSettings(db, user.firm_id);
@@ -187,6 +189,9 @@ export async function accountStatus(db: Kysely<DB>, user_id: string) {
     email: user.email, two_step_enabled: user.totp_enabled_at !== null, two_step_required: firm.require_two_step,
     password_changed_at: user.password_changed_at,
     social: { google: user.google_id !== null, microsoft: user.microsoft_id !== null },
+    // Masked: My account shows which number, never the whole of it.
+    phone: user.phone_e164 && user.phone_verified_at ? maskPhone(user.phone_e164) : null,
+    phone_codes_available: phoneCodesAvailable(),
   };
 }
 

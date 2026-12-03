@@ -34,12 +34,17 @@ export type AuthBusiness = {
   fiscal_year_start_month?: number;
 };
 
+/** What every sign-in route answers with. */
+export type SignInPayload = { access_token: string; user: AuthUser; businesses?: AuthBusiness[] };
+
 type AuthState = {
   status: 'loading' | 'authenticated' | 'anonymous';
   user: AuthUser | null;
   businesses: AuthBusiness[];
   /** `code` is the 6-digit second step, for a login that has it on. */
   login: (email: string, password: string, code?: string) => Promise<void>;
+  /** Takes a sign-in answer from another route (a code, a passkey) as the session. */
+  adoptSignIn: (data: SignInPayload) => void;
   /** Sets the password on an invited login and signs it straight in. */
   acceptInvitation: (token: string, password: string, fullName?: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -71,6 +76,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccessToken(r.data.access_token);
     setUser(r.data.user);
     setBusinesses(r.data.businesses ?? []);
+    setStatus('authenticated');
+  }, []);
+
+  const adoptSignIn = useCallback((data: SignInPayload) => {
+    setAccessToken(data.access_token);
+    setUser(data.user);
+    setBusinesses(data.businesses ?? []);
     setStatus('authenticated');
   }, []);
 
@@ -147,7 +159,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener(SESSION_ENDED_EVENT, onEnded);
   }, []);
 
-  const value = useMemo<AuthState>(() => ({ status, user, businesses, login, acceptInvitation, logout, refresh, renew }),
-    [status, user, businesses, login, acceptInvitation, logout, refresh, renew]);
+  const value = useMemo<AuthState>(() => ({ status, user, businesses, login, adoptSignIn, acceptInvitation, logout, refresh, renew }),
+    [status, user, businesses, login, adoptSignIn, acceptInvitation, logout, refresh, renew]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
