@@ -796,6 +796,18 @@ export interface CustomReportDefinitionsTable {
   updated_at: Generated<Timestamp>;
 }
 
+/** A report's saved customization (migration 0122). */
+export interface ReportViewsTable {
+  id: Generated<string>;
+  business_id: string;
+  report: 'pnl' | 'balance_sheet';
+  name: string;
+  options: ColumnType<unknown, string, string>;
+  owner_user_id: string;
+  created_at: Generated<Timestamp>;
+  updated_at: Generated<Timestamp>;
+}
+
 export type BudgetStatus = 'draft' | 'active' | 'archived';
 
 export interface BudgetsTable {
@@ -1269,6 +1281,7 @@ export interface DB {
   users: UsersTable;
   user_devices: UserDevicesTable;
   user_passkeys: UserPasskeysTable;
+  report_views: ReportViewsTable;
   sign_in_challenges: SignInChallengesTable;
   user_business_access: UserBusinessAccessTable;
   refresh_tokens: RefreshTokensTable;

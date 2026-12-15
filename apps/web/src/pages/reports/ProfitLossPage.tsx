@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FileDown, Printer } from 'lucide-react';
+import { FileDown, Printer, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { DateInput } from '@/components/ui/date-input';
 import { api } from '@/lib/apiClient';
 import { useActiveBusinessId } from '@/lib/business';
@@ -16,6 +16,14 @@ import { generalLedgerDrilldownUrl } from '@/lib/reportDrilldown';
 import { printReport } from '@/lib/reportExport';
 import { LoadingIndicator } from '@/components/ui/LoadingIndicator';
 import { pnlRows, type PnlReport } from './pnlLayout';
+import { todayLocal } from '@/lib/dates';
+import { useCan } from '@/lib/roleAccess';
+import {
+  buildColumns, filterParams, isCustomized, multiColumnRows, periodsParam, periodsToFetch, resolveRange, withoutZeroRows,
+  type PnlCustomization,
+} from './pnlColumns';
+import { ReportCustomizePanel, ReportMultiColumnTable, SavedViewPicker } from './ReportCustomize';
+import { exportAmountColumns, exportRows, reportHeading, useReportCustomization } from './reportCustomization';
 
 function pickErr(e: unknown): string {
   return (e as { response?: { data?: { error?: { message?: string } } } } | undefined)
@@ -45,12 +53,40 @@ export default function ProfitLossPage() {
   const [report, setReport] = useState<PnlReport | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [err, setErr] = useState<string | null>(null);
+  // QuickBooks' Customize panel (12-09, items 124 and 125; Balance Sheet round 12-14).
+  const can = useCan();
+  const applyDates = useCallback((o: PnlCustomization) => {
+    if (o.range !== 'custom') {
+      const r = resolveRange(o, todayLocal(), fiscalYear.startMonth);
+      setPeriodStart(r.start); setPeriodEnd(r.end);
+    } else if (o.period_start && o.period_end) {
+      setPeriodStart(o.period_start); setPeriodEnd(o.period_end);
+    }
+  }, [fiscalYear.startMonth]);
+  const cz = useReportCustomization('pnl', bizId, applyDates);
+  const options = cz.options;
+  const [multi, setMulti] = useState<PnlReport[] | null>(null);
+  const customized = isCustomized(options);
+  const cols = customized ? buildColumns(options, { start: periodStart, end: periodEnd }, fiscalYear.startMonth) : [];
+  const colsParam = customized ? periodsParam(periodsToFetch(cols)) : '';
+  const filterKey = JSON.stringify(filterParams(options));
+
+  const setDates = (start: string, end: string) => {
+    setPeriodStart(start); setPeriodEnd(end);
+    cz.setOptions(o => ({ ...o, range: 'custom', period_start: start, period_end: end }));
+  };
 
   const load = useCallback(async (): Promise<void> => {
     if (!bizId) return;
     setLoading(true);
     setErr(null);
     try {
+      if (colsParam) {
+        const r = await api.get<{ reports: PnlReport[] }>(`/businesses/${bizId}/reports/pnl/columns`, { params: { periods: colsParam, ...(JSON.parse(filterKey) as Record<string, string>) } });
+        setMulti(r.data.reports);
+      } else {
+        setMulti(null);
+      }
       const r = await api.get<PnlReport>(`/businesses/${bizId}/reports/pnl`, {
         params: { period_start: periodStart, period_end: periodEnd },
       });
@@ -61,16 +97,22 @@ export default function ProfitLossPage() {
     } finally {
       setLoading(false);
     }
-  }, [bizId, periodStart, periodEnd]);
+  }, [bizId, periodStart, periodEnd, colsParam, filterKey]);
 
   useEffect(() => { void load(); }, [load]);
+
+  const allRows = customized && multi ? multiColumnRows(cols, multi) : null;
+  const multiRows = allRows && options.number_format.hide_zero_rows ? withoutZeroRows(allRows, cols) : allRows;
+  // With filters on, the cards show the filtered totals (the Total column's own report).
+  const shown = (multi && customized ? multi.find(r => r.period_start === periodStart && r.period_end === periodEnd) : null) ?? report;
+  const heading = reportHeading(options, cz.filterChoices);
 
   const [excelBusy, setExcelBusy] = useState(false);
   if (!bizId) return <div>Pick a business.</div>;
 
   // No Section column: each section is a heading row of its own, as on the page.
-  const dlHeaders = ['Code', 'Account', 'Amount'];
-  const dlRows = () => report ? pnlRows(report).map(row => {
+  const dlHeaders = multiRows ? ['Code', 'Account', ...cols.map(c => c.label)] : ['Code', 'Account', 'Amount'];
+  const dlRows = () => multiRows ? exportRows(multiRows, cols, options) : report ? pnlRows(report).map(row => {
     switch (row.kind) {
       case 'heading': return ['', row.label, ''];
       case 'line': return [row.line.account_code, row.line.account_name, row.line.amount];
@@ -79,14 +121,20 @@ export default function ProfitLossPage() {
     }
   }) : [];
 
-  const netIncomeNum = report ? parseFloat(report.net_income) : 0;
+  const netIncomeNum = shown ? parseFloat(shown.net_income) : 0;
+  const exportMeta = () => ({
+    title: cz.viewName ?? 'Profit & Loss',
+    subtitle: `${fmtLongDate(periodStart)} – ${fmtLongDate(periodEnd)}`,
+    ...heading.exportMeta,
+    ...(multiRows ? { amountColumns: exportAmountColumns(cols) } : {}),
+  });
   async function handleExport() {
     setExcelBusy(true);
-    try { await downloadAsExcel(dlHeaders, dlRows(), `pnl-${periodStart}-${periodEnd}`, { title: 'Profit & Loss', subtitle: `${fmtLongDate(periodStart)} – ${fmtLongDate(periodEnd)}` }); } finally { setExcelBusy(false); }
+    try { await downloadAsExcel(dlHeaders, dlRows(), `pnl-${periodStart}-${periodEnd}`, exportMeta()); } finally { setExcelBusy(false); }
   }
 
   function handlePrint() {
-    printReport({ title: 'Profit & Loss', subtitle: `${fmtLongDate(periodStart)} – ${fmtLongDate(periodEnd)}`, headers: dlHeaders, rows: dlRows() });
+    printReport({ ...exportMeta(), headers: dlHeaders, rows: dlRows() });
   }
   const netIncomeClass = netIncomeNum >= 0 ? 'text-emerald-600' : 'text-destructive';
 
@@ -97,16 +145,21 @@ export default function ProfitLossPage() {
         <div className="flex flex-wrap items-end gap-2">
           <div>
             <div className="mb-1 text-xs text-muted-foreground">Period start</div>
-            <DateInput value={periodStart} onChange={e => setPeriodStart(e.target.value)} />
+            <DateInput value={periodStart} onChange={e => setDates(e.target.value, periodEnd)} />
           </div>
           <div>
             <div className="mb-1 text-xs text-muted-foreground">Period end</div>
-            <DateInput value={periodEnd} onChange={e => setPeriodEnd(e.target.value)} />
+            <DateInput value={periodEnd} onChange={e => setDates(periodStart, e.target.value)} />
           </div>
           <Button variant="outline" onClick={() => { void load(); }} disabled={loading}>
             {loading ? <span className="inline-flex items-center gap-2"><LoadingIndicator size="sm" /> Loading…</span> : 'Refresh'}
           </Button>
           <div className="flex items-center gap-2">
+            <SavedViewPicker views={cz.views} viewId={cz.viewId} onPick={cz.setViewId}
+              canDelete={can.accountant} onDelete={() => void cz.remove()} deleteIcon={<Trash2 className="h-4 w-4" />} />
+            <Button variant={cz.open ? 'secondary' : 'outline'} onClick={() => cz.setOpen(o => !o)} aria-expanded={cz.open}>
+              <SlidersHorizontal className="mr-2 h-4 w-4" />Customize
+            </Button>
             <div className="relative group">
               <button className="inline-flex h-9 w-9 items-center justify-center rounded-md border bg-background text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:opacity-50" onClick={handleExport} disabled={excelBusy} aria-label="Export to Excel">
                 <FileDown className="h-4 w-4" />
@@ -123,9 +176,18 @@ export default function ProfitLossPage() {
         </div>
       </div>
 
-      {err && (
+      {cz.open && (
+        <ReportCustomizePanel
+          report="pnl" options={options} onChange={cz.apply}
+          periodStart={periodStart} periodEnd={periodEnd} onDates={setDates}
+          filterChoices={cz.filterChoices}
+          canSave={can.accountant} onSave={() => void cz.save({ start: periodStart, end: periodEnd })}
+        />
+      )}
+
+      {(err ?? cz.err) && (
         <div className="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
-          {err}
+          {err ?? cz.err}
         </div>
       )}
 
@@ -135,28 +197,31 @@ export default function ProfitLossPage() {
             <Card>
               <CardContent className="p-4">
                 <div className="text-xs uppercase text-muted-foreground">Revenue Total</div>
-                <div className="mt-1 text-2xl font-semibold font-mono">{fmtMoney(report.revenue_total)}</div>
+                <div className="mt-1 text-2xl font-semibold font-mono">{fmtMoney(shown?.revenue_total ?? report.revenue_total)}</div>
               </CardContent>
             </Card>
             <Card>
               <CardContent className="p-4">
                 <div className="text-xs uppercase text-muted-foreground">Expense Total</div>
-                <div className="mt-1 text-2xl font-semibold font-mono">{fmtMoney(report.expense_total)}</div>
+                <div className="mt-1 text-2xl font-semibold font-mono">{fmtMoney(shown?.expense_total ?? report.expense_total)}</div>
               </CardContent>
             </Card>
             <Card>
               <CardContent className="p-4">
                 <div className="text-xs uppercase text-muted-foreground">Net Income</div>
-                <div className={`mt-1 text-2xl font-semibold font-mono ${netIncomeClass}`}>{fmtSigned(report.net_income)}</div>
+                <div className={`mt-1 text-2xl font-semibold font-mono ${netIncomeClass}`}>{fmtSigned(shown?.net_income ?? report.net_income)}</div>
               </CardContent>
             </Card>
           </div>
 
           <ReportCard
-            companyName={bizName}
-            title="Profit and Loss"
+            companyName={options.header.show_company_name ? bizName : ''}
+            title={cz.viewName ? `Profit and Loss · ${cz.viewName}` : 'Profit and Loss'}
             subtitle={`${fmtLongDate(report.period_start)} – ${fmtLongDate(report.period_end)}`}
+            lines={heading.lines}
+            {...(heading.exportMeta.note ? { note: heading.exportMeta.note } : {})}
           >
+            {multiRows ? <ReportMultiColumnTable cols={cols} rows={multiRows} options={options} /> : (
             <div className="w-full overflow-x-auto">
             <table className="w-full text-sm">
               <tbody>
@@ -203,6 +268,7 @@ export default function ProfitLossPage() {
               </tbody>
             </table>
             </div>
+            )}
           </ReportCard>
         </>
       )}

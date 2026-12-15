@@ -12,6 +12,7 @@ import { fmtMoney, fmtSigned } from '@/lib/money';
 import { currentYearLocal, todayLocal } from '@/lib/dates';
 import { pickErr } from '@/lib/apiErrors';
 import { AppSelect } from '../../components/ui/select';
+import { Link } from 'react-router-dom';
 
 type GroupBy = 'account' | 'month' | 'cost_center' | 'customer' | 'vendor';
 type Column = 'debit' | 'credit' | 'net';
@@ -292,6 +293,8 @@ export default function CustomReportsPage() {
 
       {err && <p className="text-sm text-destructive">{err}</p>}
 
+      <SavedCustomizations bizId={bizId} />
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[280px_1fr]">
         <Card>
           <CardHeader className="flex-row items-center justify-between space-y-0">
@@ -548,4 +551,42 @@ function groupColumnLabel(g: GroupBy): string {
     case 'customer': return 'Customer';
     case 'vendor': return 'Vendor';
   }
+}
+
+/**
+ * Reports saved from a report's Customize panel ("Save customization"), as
+ * QuickBooks lists them under Custom reports. Opening one runs it with its
+ * columns and its date range as of today. (12-09, item 125)
+ */
+function SavedCustomizations({ bizId }: { bizId: string | null }) {
+  type View = { id: string; name: string; path: string; label: string };
+  const [views, setViews] = useState<View[]>([]);
+  useEffect(() => {
+    if (!bizId) return;
+    const kinds = [
+      { report: 'pnl', path: '/reports/pnl', label: 'Profit and Loss' },
+      { report: 'balance_sheet', path: '/reports/balance-sheet', label: 'Balance Sheet' },
+    ];
+    Promise.all(kinds.map(k => api.get<{ views?: Array<{ id: string; name: string }> }>(`/businesses/${bizId}/reports/views`, { params: { report: k.report } })
+      .then(r => (r.data.views ?? []).map(v => ({ ...v, path: k.path, label: k.label })))
+      .catch(() => [] as View[])))
+      .then(lists => setViews(lists.flat()))
+      .catch(() => setViews([]));
+  }, [bizId]);
+  if (views.length === 0) return null;
+  return (
+    <Card>
+      <CardHeader><CardTitle className="text-base">Customized reports</CardTitle></CardHeader>
+      <CardContent>
+        <ul className="divide-y text-sm">
+          {views.map(v => (
+            <li key={v.id} className="flex items-center justify-between py-2">
+              <Link to={`${v.path}?view=${v.id}`} className="text-link hover:underline">{v.name}</Link>
+              <span className="text-xs text-muted-foreground">{v.label}</span>
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  );
 }

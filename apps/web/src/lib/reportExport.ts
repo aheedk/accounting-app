@@ -15,7 +15,25 @@ export type ExportMeta = {
    * column headings.
    */
   bare?: boolean;
+  /** Leave the company name off the heading (Customize → Header). */
+  hideCompany?: boolean;
+  /** More heading lines under the subtitle: "Date prepared: …", "Amounts in thousands", "Filtered by: …". */
+  extraLines?: string[];
+  /** A note printed at the foot of the report, e.g. "Unaudited". */
+  note?: string;
+  /** How amounts are written (Customize → Number format); the default is 1,234.50 / -1,234.50. */
+  formatAmount?: (value: number) => string;
+  /** The same for Excel, as a cell number format, e.g. '#,##0;(#,##0)'. */
+  excelNumFmt?: string;
+  /** Which columns hold amounts, when the report knows (amounts without cents can't be told from counts). */
+  amountColumns?: boolean[];
 };
+
+/** The heading lines every export shares: company, title, subtitle, then any extra lines. */
+export function headingLines(meta: ExportMeta, fallbackTitle = ''): string[] {
+  const company = meta.hideCompany ? '' : getExportCompany();
+  return [company, meta.title ?? fallbackTitle, meta.subtitle ?? '', ...(meta.extraLines ?? [])].filter(line => line !== '');
+}
 
 let exportCompany = '';
 
@@ -102,9 +120,10 @@ export type PrintReportInput = ExportMeta & {
 
 /** The printable page for a report, as an HTML document. Exposed for testing. */
 export function buildPrintHtml(input: PrintReportInput, now: Date = new Date()): string {
-  const company = getExportCompany();
+  const company = input.hideCompany ? '' : getExportCompany();
+  const fmtAmount = input.formatAmount ?? fmtExportAmount;
   const rows = input.rows.filter(row => row.some(cell => cell.trim() !== ''));
-  const amounts = amountColumns(input.headers, rows);
+  const amounts = input.amountColumns ?? amountColumns(input.headers, rows);
   const dates = input.headers.map(header => DATE_HEADER.test(header));
   const cellClass = (index: number) => amounts[index] ? 'num' : dates[index] ? 'nowrap' : '';
   const running = [company, input.title].filter(Boolean).join(' · ');
@@ -118,7 +137,7 @@ export function buildPrintHtml(input: PrintReportInput, now: Date = new Date()):
   // heading's padding makes the top gap on every page instead.
   const orientation = input.headers.length > 6 ? 'landscape' : 'portrait';
   const radio = (value: string) => `<input type="radio" name="orientation" value="${value}"${value === orientation ? ' checked' : ''}>`;
-  const reportHead = `${company ? `<div class="company">${escapeHtml(company)}</div>` : ''}<div class="title">${escapeHtml(input.title)}</div>${input.subtitle ? `<div class="subtitle">${escapeHtml(input.subtitle)}</div>` : ''}`;
+  const reportHead = `${company ? `<div class="company">${escapeHtml(company)}</div>` : ''}<div class="title">${escapeHtml(input.title)}</div>${input.subtitle ? `<div class="subtitle">${escapeHtml(input.subtitle)}</div>` : ''}${(input.extraLines ?? []).map(line => `<div class="subtitle">${escapeHtml(line)}</div>`).join('')}`;
 
   const head = input.headers
     .map((header, index) => `<th class="${cellClass(index)}">${escapeHtml(header)}</th>`)
@@ -128,7 +147,7 @@ export function buildPrintHtml(input: PrintReportInput, now: Date = new Date()):
     const cells = input.headers.map((_, index) => {
       const raw = (row[index] ?? '').trim();
       const amount = amounts[index] ? parseAmount(raw) : null;
-      const text = amount !== null ? fmtExportAmount(amount) : raw;
+      const text = amount !== null ? fmtAmount(amount) : raw;
       return `<td class="${cellClass(index)}">${escapeHtml(text)}</td>`;
     }).join('');
     return `<tr class="${kind}">${cells}</tr>`;
@@ -158,11 +177,12 @@ tr { page-break-inside: avoid; }
 tr.total td { font-weight: 700; border-top: 1px solid #111; border-bottom: 1px solid #111; }
 tr.section td { font-weight: 700; background: #f3f3f3; }
 footer { margin-top: 12px; font-size: 8.5px; color: #666; }
+.note { margin-top: 12px; font-size: 10px; font-style: italic; }
 </style><style id="page-size">@page { size: letter ${orientation}; }</style></head><body data-orientation="${orientation}">
 <div class="print-bar"><strong>Orientation</strong><label>${radio('portrait')} Portrait</label><label>${radio('landscape')} Landscape</label><button type="button" id="print">Print</button></div>
 <div class="sheet">
 <table><thead><tr><th class="report-head" colspan="${input.headers.length}">${reportHead}</th></tr><tr>${head}</tr></thead><tbody>${body}</tbody></table>
-<footer>${escapeHtml(generatedLine(now))}</footer>
+${input.note ? `<p class="note">${escapeHtml(input.note)}</p>` : ''}<footer>${escapeHtml(generatedLine(now))}</footer>
 </div>
 </body></html>`;
 }

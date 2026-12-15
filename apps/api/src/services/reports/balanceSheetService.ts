@@ -1,6 +1,7 @@
 import { type Kysely, sql } from 'kysely';
 import { accountGroup, addMoney, subMoney, toMoneyString, type AccountGroup } from '@accounting/shared';
 import type { DB } from '../../db/types.js';
+import { filterCondition, type ReportFilters } from './reportFilters.js';
 import { dayBefore, fiscalYearStart, pickRetainedEarnings } from '../../lib/yearEnd.js';
 
 export { fiscalYearStart };
@@ -37,7 +38,7 @@ export type BalanceSheetReport = {
 
 /** Revenue less expenses over a date range; `from` null means from the beginning. */
 async function netIncomeBetween(
-  db: Kysely<DB>, business_id: string, from: string | null, to: string,
+  db: Kysely<DB>, business_id: string, from: string | null, to: string, filters?: ReportFilters,
 ): Promise<string> {
   let query = db.selectFrom('journal_entry_lines as jel')
     .innerJoin('journal_entries as je', 'je.id', 'jel.journal_entry_id')
@@ -49,13 +50,16 @@ async function netIncomeBetween(
     .where('a.business_id', '=', business_id)
     .where('a.account_type', 'in', ['revenue', 'expense'])
     .where('je.status', 'in', ['posted', 'voided'])
-    .where('je.entry_date', '<=', to);
+    .where('je.entry_date', '<=', to)
+    .where(filterCondition(filters));
   if (from !== null) query = query.where('je.entry_date', '>=', from);
   const row = await query.executeTakeFirst();
   return toMoneyString(subMoney(row?.total_credit ?? '0', row?.total_debit ?? '0'));
 }
 
-export async function balanceSheet(db: Kysely<DB>, q: { business_id: string; as_of: string }): Promise<BalanceSheetReport> {
+export async function balanceSheet(
+  db: Kysely<DB>, q: { business_id: string; as_of: string; filters?: ReportFilters | undefined },
+): Promise<BalanceSheetReport> {
   const business = await db.selectFrom('businesses').select('fiscal_year_start_month')
     .where('id', '=', q.business_id).executeTakeFirst();
   const ytdStart = fiscalYearStart(q.as_of, business?.fiscal_year_start_month ?? 1);
@@ -77,6 +81,8 @@ export async function balanceSheet(db: Kysely<DB>, q: { business_id: string; as_
         // reversal so the account balance cancels instead of flipping sign.
         eb('je.status', 'in', ['posted', 'voided']),
         eb('je.entry_date', '<=', q.as_of),
+        // Customize → Filters. A filtered sheet need not balance, as in QuickBooks.
+        filterCondition(q.filters),
       ]),
     ]))
     .groupBy(['a.id', 'a.code', 'a.name', 'a.account_type', 'a.detail_type', 'a.system_key'])
@@ -95,7 +101,7 @@ export async function balanceSheet(db: Kysely<DB>, q: { business_id: string; as_
   // Profit of earlier fiscal years belongs to Retained Earnings. Nothing posts it
   // there at year end, so it is added here, the way QuickBooks does; without it
   // the sheet goes out of balance the day a new fiscal year starts.
-  const priorEarnings = await netIncomeBetween(db, q.business_id, null, dayBefore(ytdStart));
+  const priorEarnings = await netIncomeBetween(db, q.business_id, null, dayBefore(ytdStart), q.filters);
   const retainedAccount = pickRetainedEarnings(rows);
 
   const assetLines: BsLine[] = [];
@@ -133,7 +139,7 @@ export async function balanceSheet(db: Kysely<DB>, q: { business_id: string; as_
     equityTotal = toMoneyString(addMoney(equityTotal, priorEarnings));
   }
 
-  const netIncomeYtd = await netIncomeBetween(db, q.business_id, ytdStart, q.as_of);
+  const netIncomeYtd = await netIncomeBetween(db, q.business_id, ytdStart, q.as_of, q.filters);
 
   const liabEquity = toMoneyString(addMoney(addMoney(liabilitiesTotal, equityTotal), netIncomeYtd));
   const inBalance = Math.abs(parseFloat(assetsTotal) - parseFloat(liabEquity)) < 0.01;

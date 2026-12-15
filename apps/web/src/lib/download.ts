@@ -2,7 +2,7 @@ import { Workbook } from 'exceljs';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
-  amountColumns, fmtExportAmount, generatedLine, getExportCompany, parseAmount, rowKind,
+  amountColumns, fmtExportAmount, generatedLine, getExportCompany, headingLines, parseAmount, rowKind,
   type ExportMeta,
 } from './reportExport';
 
@@ -57,9 +57,8 @@ export function downloadAsCsv(headers: string[], rows: string[][], filename: str
  */
 export function buildExcelWorkbook(headers: string[], rows: string[][], meta: ExportMeta = {}): Workbook {
   const body = filledRows(rows);
-  const amounts = amountColumns(headers, body);
-  const company = getExportCompany();
-  const titleLines = meta.bare ? [] : [company, meta.title ?? '', meta.subtitle ?? ''].filter(line => line !== '');
+  const amounts = meta.amountColumns ?? amountColumns(headers, body);
+  const titleLines = meta.bare ? [] : headingLines(meta);
   const width = Math.max(headers.length, 1);
 
   const wb = new Workbook();
@@ -85,12 +84,13 @@ export function buildExcelWorkbook(headers: string[], rows: string[][], meta: Ex
     const sheetRow = ws.addRow(values);
     if (kind !== 'normal') sheetRow.font = { bold: true };
     values.forEach((value, index) => {
-      if (typeof value === 'number') sheetRow.getCell(index + 1).numFmt = '#,##0.00';
+      if (typeof value === 'number') sheetRow.getCell(index + 1).numFmt = meta.excelNumFmt ?? '#,##0.00';
     });
   }
 
   if (!meta.bare) {
     ws.addRow([]);
+    if (meta.note) ws.addRow([meta.note]).font = { italic: true };
     ws.addRow([generatedLine()]);
   }
 
@@ -131,7 +131,7 @@ export function downloadAsPdf(
 /** The PDF document itself, before it is saved. Exposed for testing. */
 export function buildPdf(headers: string[], rows: string[][], title: string, meta: ExportMeta = {}): jsPDF {
   const body = filledRows(rows);
-  const amounts = amountColumns(headers, body);
+  const amounts = meta.amountColumns ?? amountColumns(headers, body);
   const company = getExportCompany();
   const doc = new jsPDF({ orientation: headers.length > 6 ? 'landscape' : 'portrait' });
   const pageWidth = doc.internal.pageSize.getWidth();

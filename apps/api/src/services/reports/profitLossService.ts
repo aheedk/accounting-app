@@ -1,6 +1,7 @@
 import { type Kysely, sql } from 'kysely';
 import { accountGroup, addMoney, subMoney, toMoneyString } from '@accounting/shared';
 import type { DB } from '../../db/types.js';
+import { filterCondition, type ReportFilters } from './reportFilters.js';
 
 /** Where a line sits on the P&L, in QuickBooks' order (item 83). */
 export type PnlSection = 'income' | 'cogs' | 'operating' | 'other_income' | 'other_expense';
@@ -68,7 +69,9 @@ export function expenseSection(
   return 'operating';
 }
 
-export async function profitLoss(db: Kysely<DB>, q: { business_id: string; period_start: string; period_end: string }): Promise<PnlReport> {
+export async function profitLoss(
+  db: Kysely<DB>, q: { business_id: string; period_start: string; period_end: string; filters?: ReportFilters | undefined },
+): Promise<PnlReport> {
   const rows = await db.selectFrom('chart_of_accounts as a')
     .leftJoin('journal_entry_lines as jel', 'jel.account_id', 'a.id')
     .leftJoin('journal_entries as je', 'je.id', 'jel.journal_entry_id')
@@ -88,6 +91,8 @@ export async function profitLoss(db: Kysely<DB>, q: { business_id: string; perio
         eb('je.status', 'in', ['posted', 'voided']),
         eb('je.entry_date', '>=', q.period_start),
         eb('je.entry_date', '<=', q.period_end),
+        // Customize → Filters: only lines for the chosen customers, vendors and classes.
+        filterCondition(q.filters),
       ]),
     ]))
     .groupBy(['a.id', 'a.code', 'a.name', 'a.account_type', 'a.detail_type'])

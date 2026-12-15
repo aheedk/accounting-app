@@ -52,6 +52,7 @@ export async function stopTestDb(): Promise<void> {
 export async function truncateAll(db: Kysely<DB>) {
   await sql`
     TRUNCATE
+      report_views,
       sign_in_challenges,
       user_passkeys,
       user_devices,

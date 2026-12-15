@@ -300,6 +300,10 @@ export const AUDIT = {
   AUTH_PASSKEY_REMOVE: 'auth.passkey_remove',
   AUTH_PHONE_SET: 'auth.phone_set',
   AUTH_PHONE_REMOVE: 'auth.phone_remove',
+
+  // A report's saved customization (docs/specs/2026-12-14-report-customization-design.md)
+  REPORT_VIEW_SAVE: 'report_view.save',
+  REPORT_VIEW_DELETE: 'report_view.delete',
 } as const;
 
 export type AuditAction = (typeof AUDIT)[keyof typeof AUDIT];
