@@ -3,7 +3,7 @@
 What Faizan asked for on 12-09, from the transcript of his screen recording, with a first look at
 the code for each item. Item numbers carry on from the earlier meeting notes, which ended at 121.
 
-**Status 12-15:** 123, 124 and 125 are built; 124 now covers the P&L and the Balance Sheet, and the General Ledger and A/R and A/P Aging wait for feedback. 122 is in LedgerFlow, which isn't in this repo, so it's with Aheed.
+**Status 12-15:** 123, 124 and 125 are built; 124 now covers the P&L and the Balance Sheet, and the General Ledger and A/R and A/P Aging wait for feedback. 122 is in LedgerFlow, a separate project, so it's fixed there, not here.
 
 **Two things block work, so they come first (122 and 123).** Clients can't be added to LedgerFlow,
 and a journal-entry import with a 0 in the amount column is refused. Most of the video, though, is
@@ -18,10 +18,10 @@ about 124: QuickBooks-style report customization.
     - Importing clients from the Excel template gives the same error, even with every column filled in the template's format.
     - He already reported it in the WhatsApp group.
   - **First look:**
-    - That message isn't in this repo. LedgerFlow is its own project, the general ledger app Aheed moved off Base44 (see [10-16](./2026-10-16-follow-ups.md)).
+    - That message isn't in this repo. LedgerFlow is a separate project (see [10-16](./2026-10-16-follow-ups.md)).
     - Since the form and the import both fail, the cause is probably on the server's save, not in either form. Reading the LedgerFlow API log when he clicks Save will show it.
-    - **Owner: Aheed.**
-  - **12-14: not fixable from this repo.** The LedgerFlow code isn't here. Aheed needs to read the LedgerFlow API log for the failing save.
+    - **Owner: the LedgerFlow project** (not this repo).
+  - **12-14: not fixable from this repo.** The LedgerFlow code isn't here. The LedgerFlow API log for the failing save will show the cause.
 
 - [x] **123 — Journal-entry import refuses a 0 amount.**
   - **Where:** Company import from QuickBooks → journal entries.
