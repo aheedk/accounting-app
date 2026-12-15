@@ -18,9 +18,11 @@ function ctxFromReq(req: Request): ServiceCtx {
   };
 }
 
-router.use(requireAuth);
+// requireAuth on the route itself, not router.use: this router is mounted at
+// the root, so a blanket use() answered every unknown path (a route the
+// running build lacks, say) with "Missing Bearer token" instead of a 404.
 
-router.get('/firm-overview', async (req, res, next) => {
+router.get('/firm-overview', requireAuth, async (req, res, next) => {
   try { res.json({ businesses: await fd.getFirmOverview(db, ctxFromReq(req)) }); }
   catch (e) { next(e); }
 });
