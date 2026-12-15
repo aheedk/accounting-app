@@ -236,6 +236,19 @@ describe('QuickBooks import', () => {
     });
     expect(history.problems).toEqual([]);
     expect(history.counts).toEqual({ transactions: 4 });
+
+    // A zero line posts nothing, so an account only it names isn't looked for (12-09, item 123).
+    const zeros = await s.run(importHistory, {
+      cutover_date: CUTOVER,
+      transactions: [
+        { date: '2026-03-03', type: 'Deposit', lines: [
+          { account: 'Business Checking', debit: '0', credit: '0' },
+          { account: 'An account the books do not have', debit: '0.00', credit: '0' },
+        ] },
+      ],
+    });
+    expect(zeros.problems).toEqual([]);
+    expect(zeros.notes).toContain('1 had no amounts and were left out');
     const check = await t.db.selectFrom('journal_entries').selectAll().where('reference', '=', '101').executeTakeFirstOrThrow();
     expect(check).toMatchObject({ transaction_type: 'check', payee_name: 'Landlord', memo: 'Check', status: 'posted' });
 

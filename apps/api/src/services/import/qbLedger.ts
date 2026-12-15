@@ -122,7 +122,8 @@ export async function importHistory(trx: Transaction<DB>, ctx: ServiceCtx, input
   const match = makeAccountMatcher(await loadAccounts(trx, business_id));
   const byLabel = new Map<string, MatchableAccount | null>();
   for (const t of input.transactions) {
-    for (const l of t.lines) {
+    // A zero line posts nothing, so its account need not exist or be postable (12-09, item 123).
+    for (const l of t.lines.filter(x => !isZero(x.debit) || !isZero(x.credit))) {
       if (byLabel.has(l.account)) continue;
       const m = match(l.account);
       if ('error' in m) { byLabel.set(l.account, null); result.problems.push({ row: null, message: m.error }); continue; }

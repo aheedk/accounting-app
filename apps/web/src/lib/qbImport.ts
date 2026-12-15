@@ -541,7 +541,8 @@ export function parseJournal(grid: Grid): Parsed<HistoryTransaction> {
     }
     if (!current) continue;
     if (debit === null || credit === null) { problems.push(`${current.date} ${current.type ?? ''} ${current.number ?? ''}: an amount isn't a number`); continue; }
-    if (debit === '' && credit === '') continue;
+    // A line with no amount, or 0 on both sides, posts nothing: left out rather than refused (12-09, item 123).
+    if ((debit === '' || debit === '0') && (credit === '' || credit === '0')) continue;
     current.lines.push({
       account, debit: debit === '' ? '0' : Math.abs(Number(debit)).toFixed(2), credit: credit === '' ? '0' : Math.abs(Number(credit)).toFixed(2),
       memo: cell(row, c.memo) || null, name: cell(row, c.name) || null,

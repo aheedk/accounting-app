@@ -151,4 +151,26 @@ describe('QuickBooks export readers', () => {
       },
     ]);
   });
+
+  it('leaves out zero lines instead of refusing them (12-09, item 123)', () => {
+    const grid = [
+      ...title('Journal'),
+      ['', 'Date', 'Transaction Type', 'Num', 'Name', 'Memo/Description', 'Account', 'Debit', 'Credit'],
+      ['', '03/01/2026', 'Invoice', '1050', 'Acme Corp', '', 'Accounts Receivable (A/R)', '250.00', '0.00'],
+      ['', '', '', '', 'Acme Corp', 'Free setup', 'Services', '0.00', '0.00'],
+      ['', '', '', '', 'Acme Corp', '', 'Consulting Income', '$0.00', '250.00'],
+      ['', '', '', '', '', '', 'Sales Tax Payable', '0', ''],
+      ['', '', '', '', '', '', '', '250.00', '250.00'],
+      // A $0 invoice: nothing to post, so no transaction at all.
+      ['', '03/02/2026', 'Invoice', '1051', 'Acme Corp', '', 'Accounts Receivable (A/R)', '0.00', '0.00'],
+      ['', '', '', '', '', '', 'Services', '0.00', '0.00'],
+    ];
+    const { rows, problems } = parseJournal(grid);
+    expect(problems).toEqual([]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.lines.map(l => [l.account, l.debit, l.credit])).toEqual([
+      ['Accounts Receivable (A/R)', '250.00', '0.00'],
+      ['Consulting Income', '0.00', '250.00'],
+    ]);
+  });
 });
